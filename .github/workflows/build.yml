@@ -1,4 +1,4 @@
-name: Build Moto G31 (coful) Kernel + TWRP
+name: Build Moto G31 (coful) Kernel + TWRP + device tree Fox
 
 permissions:
   contents: write
@@ -223,8 +223,86 @@ jobs:
           path: out_release/twrp-coful-boot.img
           retention-days: 30
 
+  fox_device_branch:
+    name: Publicar device tree para OrangeFox (rama fox-12.1)
+    needs: kernel
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: twrp_device
+          sparse-checkout-cone-mode: true
+
+      # Mismo Image.gz que acaba de compilar el job "kernel"
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-artifacts
+          path: kernel_out
+
+      - name: Armar rama fox-12.1 (device tree + Image.gz) y publicarla
+        run: |
+          set -e
+          gzip -t kernel_out/Image.gz
+          mkdir -p /tmp/dt
+          cp -a twrp_device/. /tmp/dt/
+          cp kernel_out/Image.gz /tmp/dt/prebuilt/Image.gz
+          cat >> /tmp/dt/BoardConfig.mk <<'EOF'
+
+          # ---- OrangeFox ----
+          OF_SCREEN_H := 2400
+          OF_STATUS_H := 90
+          OF_STATUS_INDENT_LEFT := 48
+          OF_STATUS_INDENT_RIGHT := 48
+          OF_HIDE_NOTCH := 1
+          OF_CLOCK_POS := 1
+          OF_USE_MAGISKBOOT := 1
+          OF_USE_MAGISKBOOT_FOR_ALL_PATCHES := 1
+          OF_DONT_PATCH_ENCRYPTED_DEVICE := 1
+          OF_FLASHLIGHT_ENABLE := 0
+          EOF
+          cd /tmp/dt
+          git init -q -b fox-12.1
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Device tree coful para OrangeFox + Image.gz de ${GITHUB_SHA::7}"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" fox-12.1
+
+  fox_dispatch:
+    name: Lanzar Action-Ofox-Builder (opcional)
+    needs: fox_device_branch
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Disparar compilación de OrangeFox
+        env:
+          TOKEN: ${{ secrets.FOX_BUILDER_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "Sin secret FOX_BUILDER_TOKEN: omito. Lanza Action-Ofox-Builder a mano con la rama fox-12.1."
+            exit 0
+          fi
+          curl -fsS -X POST \
+            -H "Authorization: Bearer $TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/Shouko-Nishimiya-X/Action-Ofox-Builder/actions/workflows/Recovery%20Build.yml/dispatches" \
+            -d '{"ref":"main","inputs":{
+              "SYNC_URL":"https://gitlab.com/OrangeFox/sync.git",
+              "MANIFEST_BRANCH":"12.1",
+              "DEVICE_TREE_URL":"https://github.com/${{ github.repository }}.git",
+              "DEVICE_TREE_BRANCH":"fox-12.1",
+              "DEVICE_PATH":"device/motorola/coful",
+              "DEVICE_NAME":"coful",
+              "MAKEFILE_NAME":"twrp_coful",
+              "BUILD_TARGET":"boot",
+              "MAINTAINER":"Shouko-Nishimiya-X",
+              "BUILD_VARIANT":"eng",
+              "RELEASE_TYPE":"TestBuild",
+              "OFFICIAL_STATUS":"Unofficial",
+              "UPLOAD_RELEASE":"true"}}'
+          echo "Action-Ofox-Builder lanzado."
+
   release:
     needs: [kernel, twrp]
+    if: ${{ !cancelled() && needs.kernel.result == 'success' }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/download-artifact@v4
@@ -236,7 +314,7 @@ jobs:
           tag_name: build-${{ github.run_number }}
           name: Moto G31 (${{ inputs.variant || 'coful' }}) Kernel + TWRP #${{ github.run_number }}
           body: |
-            Kernel `${{ needs.kernel.outputs.kernel_release }}` (EROFS, `CONFIG_RD_LZMA=y`, BakaSU) + TWRP 12.1 compilados juntos.
+            Kernel `${{ needs.kernel.outputs.kernel_release }}` (EROFS, `CONFIG_RD_LZMA=y`, BakaSU) + TWRP 12.1 compilados juntos (OrangeFox sale de Action-Ofox-Builder con este mismo kernel).
 
             - `twrp-coful-boot.img`: TWRP + kernel propio (`fastboot flash boot twrp-coful-boot.img`)
             - `boot-*.img`: boot Android con el kernel propio
