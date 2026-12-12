@@ -1,0 +1,17 @@
+# System / Recovery properties for Motorola Moto G31 (coful)
+ro.adb.secure=0
+ro.build.system_root_image=false
+
+# Crypto / Keymaster / Gatekeeper
+ro.crypto.volume.filenames_mode=aes-256-cts
+ro.crypto.allow_encrypt_override=true
+ro.crypto.dm_default_key.options_format.version=2
+ro.hardware.keystore=trustonic
+ro.hardware.gatekeeper=trustonic
+ro.vendor.mtk_tee_gp_support=1
+ro.vendor.mtk_trustonic_tee_support=1
+
+# Display & Touch
+ro.sf.lcd_density=420
+persist.sys.usb.config=mtp,adb
+sys.usb.controller=musb-hdrc
