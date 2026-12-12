@@ -1,4 +1,4 @@
-name: Build Moto G31 (coful/cofud) Kernel
+name: Build Moto G31 (coful) Kernel + TWRP
 
 permissions:
   contents: write
@@ -7,50 +7,45 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: "Device variant (coful or cofud)"
+        description: "Variante (coful o cofud)"
         required: true
         default: "coful"
         type: choice
-        options:
-          - coful
-          - cofud
+        options: [coful, cofud]
       clean_build:
-        description: "Clean out/ directory before building"
+        description: "Limpiar out/ antes de compilar"
         required: false
         default: false
         type: boolean
   push:
-    branches:
-      - main
+    branches: [main]
     paths-ignore:
       - "README.md"
       - "Documentation/**"
 
 jobs:
-  build:
-    name: Build Kernel (${{ inputs.variant || 'coful' }})
+  kernel:
+    name: Kernel (${{ inputs.variant || 'coful' }})
     runs-on: ubuntu-22.04
-
+    outputs:
+      kernel_release: ${{ steps.rel.outputs.kernel_release }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
           fetch-depth: 1
           submodules: recursive
 
       - name: Prepare BakaSU submodule metadata
-        run: |
-          git -C KernelSU fetch --unshallow --tags 2>/dev/null || git -C KernelSU fetch --tags 2>/dev/null || true
+        run: git -C KernelSU fetch --unshallow --tags 2>/dev/null || git -C KernelSU fetch --tags 2>/dev/null || true
 
       - name: Install build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            bc bison build-essential ccache cpio curl \
-            device-tree-compiler flex gcc-aarch64-linux-gnu \
-            gcc-arm-linux-gnueabi git kmod libelf-dev \
-            libncurses5-dev libssl-dev lz4 lzma \
-            python-is-python3 python3 rsync tar xz-utils zip zstd
+            bc bison build-essential ccache cpio curl device-tree-compiler flex \
+            gcc-aarch64-linux-gnu gcc-arm-linux-gnueabi git kmod libelf-dev \
+            libncurses5-dev libssl-dev lz4 lzma python-is-python3 python3 rsync \
+            tar xz-utils zip zstd
 
       - name: Cache AOSP Clang r383902
         id: cache-clang
@@ -66,15 +61,12 @@ jobs:
           curl -sL "https://android.googlesource.com/platform/prebuilts/clang/host/linux-x86/+archive/refs/tags/android-12.1.0_r27/clang-r383902.tar.gz" \
             | tar -xz -C "${{ runner.temp }}/clang-r383902"
 
-      - name: Configure kernel defconfig
+      - name: Configure defconfig
         run: |
           VARIANT="${{ inputs.variant || 'coful' }}"
-          export TARGET_PRODUCT="${VARIANT}_g"
-          export LOCALVERSION=""
+          export TARGET_PRODUCT="${VARIANT}_g" LOCALVERSION=""
           export PATH="${{ runner.temp }}/clang-r383902/bin:$PATH"
-          if [ "${{ inputs.clean_build }}" = "true" ]; then
-            rm -rf out
-          fi
+          [ "${{ inputs.clean_build }}" = "true" ] && rm -rf out
           mkdir -p out
           ARCH=arm64 ./scripts/kconfig/merge_config.sh -m -O out \
             arch/arm64/configs/k69v1_64_k419_defconfig \
@@ -82,84 +74,172 @@ jobs:
             arch/arm64/configs/ext_config/moto-mt6768.config \
             arch/arm64/configs/ext_config/mt6768_defconfig.config \
             arch/arm64/configs/ext_config/moto-k69v1_64-${VARIANT}.config
-          ./scripts/config --file out/.config \
-            --disable LOCALVERSION_AUTO \
-            --set-str LOCALVERSION "-g8d7f445cecef"
-          make -j"$(nproc)" O=out ARCH=arm64 \
-            TARGET_PRODUCT="${TARGET_PRODUCT}" \
-            LOCALVERSION="" \
-            LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld \
-            AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
+          ./scripts/config --file out/.config --disable LOCALVERSION_AUTO --set-str LOCALVERSION "-g8d7f445cecef"
+          make -j"$(nproc)" O=out ARCH=arm64 TARGET_PRODUCT="${TARGET_PRODUCT}" LOCALVERSION="" \
+            LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
             OBJDUMP=llvm-objdump READELF=llvm-readelf STRIP=llvm-strip \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            olddefconfig
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- olddefconfig
 
-      - name: Build kernel Image.gz
+      - name: Build Image.gz
         run: |
           VARIANT="${{ inputs.variant || 'coful' }}"
-          export TARGET_PRODUCT="${VARIANT}_g"
-          export LOCALVERSION=""
+          export TARGET_PRODUCT="${VARIANT}_g" LOCALVERSION=""
           export PATH="${{ runner.temp }}/clang-r383902/bin:$PATH"
-          export KBUILD_BUILD_USER=gamehacra
-          export KBUILD_BUILD_HOST=github-actions
-          make -j"$(nproc)" O=out ARCH=arm64 \
-            TARGET_PRODUCT="${TARGET_PRODUCT}" \
-            LOCALVERSION="" \
-            LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld \
-            AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
+          export KBUILD_BUILD_USER=gamehacra KBUILD_BUILD_HOST=github-actions
+          make -j"$(nproc)" O=out ARCH=arm64 TARGET_PRODUCT="${TARGET_PRODUCT}" LOCALVERSION="" \
+            LLVM=1 LLVM_IAS=1 CC=clang LD=ld.lld AR=llvm-ar NM=llvm-nm OBJCOPY=llvm-objcopy \
             OBJDUMP=llvm-objdump READELF=llvm-readelf STRIP=llvm-strip \
-            CROSS_COMPILE=aarch64-linux-gnu- \
-            CROSS_COMPILE_ARM32=arm-linux-gnueabi- \
-            Image.gz
-          echo "Kernel release: $(cat out/include/config/kernel.release)"
+            CROSS_COMPILE=aarch64-linux-gnu- CROSS_COMPILE_ARM32=arm-linux-gnueabi- Image.gz
 
-      - name: Collect build artifacts
+      - name: Collect artifacts
+        id: rel
         run: |
           VARIANT="${{ inputs.variant || 'coful' }}"
           mkdir -p artifacts
           cp out/arch/arm64/boot/Image.gz artifacts/
           cp out/.config artifacts/kernel.config
-          python3 scripts/repack_boot.py \
-            --ref-dir prebuilt/coful_boot_ref \
-            --kernel out/arch/arm64/boot/Image.gz \
-            --output "artifacts/boot-${VARIANT}.img" \
-            --patch-fstab-erofs
+          python3 scripts/repack_boot.py --ref-dir prebuilt/coful_boot_ref \
+            --kernel out/arch/arm64/boot/Image.gz --output "artifacts/boot-${VARIANT}.img" --patch-fstab-erofs
           git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git ak3_tmp
           cp anykernel/anykernel.sh ak3_tmp/anykernel.sh
           cp out/arch/arm64/boot/Image.gz ak3_tmp/Image.gz
           rm -rf ak3_tmp/.git ak3_tmp/README.md
           (cd ak3_tmp && zip -r9 "../artifacts/AnyKernel3-moto-g31-${VARIANT}-build-${{ github.run_number }}.zip" .)
-          rm -rf ak3_tmp
-          echo "KERNEL_RELEASE=$(cat out/include/config/kernel.release)" >> "$GITHUB_ENV"
-          ls -lh artifacts/
+          echo "kernel_release=$(cat out/include/config/kernel.release)" >> "$GITHUB_OUTPUT"
 
-      - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: moto-g31-${{ inputs.variant || 'coful' }}-kernel-${{ github.run_number }}
+          name: kernel-artifacts
           path: artifacts/
           retention-days: 14
 
-      - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+  twrp:
+    name: TWRP 12.1 (coful)
+    needs: kernel
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Liberar espacio
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/boost /usr/local/.ghcup || true
+          sudo docker system prune -af || true
+          sudo apt-get clean
+
+      - name: Dependencias AOSP/TWRP
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bc bison build-essential cpio curl flex \
+            fontconfig g++-multilib gcc-multilib git gnupg lib32ncurses5-dev lib32z1-dev \
+            libc6-dev-i386 libgl1-mesa-dev libncurses5 libx11-dev libxml2-utils lzma \
+            python-is-python3 python3 unzip x11proto-core-dev xsltproc xz-utils zip zlib1g-dev
+
+      - name: Instalar repo
+        run: |
+          mkdir -p "$HOME/.local/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/.local/bin/repo"
+          chmod +x "$HOME/.local/bin/repo"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      # Solo se necesita twrp_device/, sin el árbol completo del kernel
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: twrp_device
+          sparse-checkout-cone-mode: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: kernel-artifacts
+          path: kernel_out
+
+      - name: Colocar Image.gz del kernel recién compilado
+        run: |
+          cp kernel_out/Image.gz twrp_device/prebuilt/Image.gz
+          gzip -t twrp_device/prebuilt/Image.gz
+          ls -lh twrp_device/prebuilt/
+
+      - name: Sync manifest TWRP 12.1
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global color.ui false
+          mkdir -p twrp_ws && cd twrp_ws
+          repo init --depth=1 -u https://github.com/minimal-manifest-twrp/platform_manifest_twrp_aosp.git -b twrp-12.1
+          repo sync -c --no-clone-bundle --no-tags --optimized-fetch --prune -j$(nproc)
+
+      - name: Colocar device tree
+        run: |
+          rm -rf twrp_ws/device/motorola/coful
+          mkdir -p twrp_ws/device/motorola
+          cp -a twrp_device twrp_ws/device/motorola/coful
+          chmod +x \
+            twrp_ws/device/motorola/coful/recovery/root/first_stage_ramdisk/system/bin/snapuserd \
+            twrp_ws/device/motorola/coful/recovery/root/system/bin/mtk_plpath_utils \
+            twrp_ws/device/motorola/coful/recovery/root/vendor/bin/mcDriverDaemon \
+            twrp_ws/device/motorola/coful/recovery/root/vendor/bin/hw/*
+
+      - name: Build TWRP bootimage
+        run: |
+          cd twrp_ws
+          export ALLOW_MISSING_DEPENDENCIES=true USE_CCACHE=0
+          source build/envsetup.sh
+          lunch twrp_coful-eng
+          mka -j$(nproc) bootimage
+
+      - name: Parchear cmdline, verificar tamaño (<= 32 MiB)
+        run: |
+          BOOT_IMG="twrp_ws/out/target/product/coful/boot.img"
+          [ -f "$BOOT_IMG" ] || { echo "ERROR: no existe $BOOT_IMG"; exit 1; }
+          mkdir -p out_release
+          cp "$BOOT_IMG" out_release/twrp-coful-boot.img
+          python3 - <<'PY'
+          import hashlib, struct
+          from pathlib import Path
+          p = Path("out_release/twrp-coful-boot.img")
+          raw = bytearray(p.read_bytes())
+          k_sz, _, r_sz, _, s_sz, _, _, pg_sz, h_ver, _ = struct.unpack_from("<IIIIIIIIII", raw, 8)
+          assert h_ver == 2, f"Expected boot header v2, got {h_ver}"
+          rec_dtbo_sz, _, _, dtb_sz, _ = struct.unpack_from("<IQIIQ", raw, 1632)
+          raw[64:576] = b"bootopt=64S3,32N2,64N2 buildvariant=user".ljust(512, b"\x00")
+          def align(n): return ((n + pg_sz - 1) // pg_sz) * pg_sz
+          k_off = pg_sz
+          r_off = k_off + align(k_sz)
+          s_off = r_off + align(r_sz)
+          dtbo_off = s_off + align(s_sz)
+          dtb_off = dtbo_off + align(rec_dtbo_sz)
+          sha = hashlib.sha1()
+          for seg in (raw[k_off:k_off+k_sz], raw[r_off:r_off+r_sz], raw[s_off:s_off+s_sz],
+                      raw[dtbo_off:dtbo_off+rec_dtbo_sz], raw[dtb_off:dtb_off+dtb_sz]):
+              sha.update(seg); sha.update(struct.pack("<I", len(seg)))
+          raw[576:608] = sha.digest() + b"\x00" * 12
+          p.write_bytes(bytes(raw))
+          PY
+          SIZE=$(stat -c%s out_release/twrp-coful-boot.img)
+          echo "boot.img: $SIZE bytes (límite 33554432)"
+          [ "$SIZE" -le 33554432 ] || { echo "ERROR: excede 32 MiB"; exit 1; }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: twrp-coful-boot
+          path: out_release/twrp-coful-boot.img
+          retention-days: 30
+
+  release:
+    needs: [kernel, twrp]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
         with:
           tag_name: build-${{ github.run_number }}
-          name: Moto G31 (${{ inputs.variant || 'coful' }}) Kernel Official Build #${{ github.run_number }}
-          prerelease: false
+          name: Moto G31 (${{ inputs.variant || 'coful' }}) Kernel + TWRP #${{ github.run_number }}
           body: |
-            Official custom kernel release for Motorola Moto G31 (`${{ inputs.variant || 'coful' }}`).
+            Kernel `${{ needs.kernel.outputs.kernel_release }}` (EROFS, `CONFIG_RD_LZMA=y`, BakaSU) + TWRP 12.1 compilados juntos.
 
-            - **Kernel release:** `${{ env.KERNEL_RELEASE }}`
-            - **Commit:** `${{ github.sha }}`
-            - **Features:** EROFS (`CONFIG_EROFS_FS`), LZMA ramdisk (`CONFIG_RD_LZMA=y`), BakaSU (`CONFIG_KSU_MANUAL_HOOK=y`)
-            - **Files:**
-              - `AnyKernel3-moto-g31-${{ inputs.variant || 'coful' }}-build-${{ github.run_number }}.zip` — Flashable via TWRP (`split_boot`/`flash_boot`, preserves existing TWRP/stock ramdisk)
-              - `boot-${{ inputs.variant || 'coful' }}.img` — Ready to flash via `fastboot flash boot boot-${{ inputs.variant || 'coful' }}.img`
-              - `Image.gz` — Compressed kernel image
-              - `kernel.config` — Full `.config` used for this build
-          files: |
-            artifacts/AnyKernel3-moto-g31-${{ inputs.variant || 'coful' }}-build-${{ github.run_number }}.zip
-            artifacts/boot-${{ inputs.variant || 'coful' }}.img
-            artifacts/Image.gz
-            artifacts/kernel.config
+            - `twrp-coful-boot.img`: TWRP + kernel propio (`fastboot flash boot twrp-coful-boot.img`)
+            - `boot-*.img`: boot Android con el kernel propio
+            - `AnyKernel3-*.zip`: kernel flasheable desde TWRP
+            - `Image.gz`, `kernel.config`
+          files: dl/*
