@@ -1,5 +1,6 @@
 # System / Recovery properties for Motorola Moto G31 (coful)
-ro.adb.secure=0
+# Use 0 only when no higher-priority build property is defined.
+ro.adb.secure?=0
 ro.build.system_root_image=false
 
 # Crypto / Keymaster / Gatekeeper
